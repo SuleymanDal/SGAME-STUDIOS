@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Balonlu Çarpışan Arena</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #070b14;
+    overflow: hidden;
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    color: #f8fafc;
+  }
+  #wrap {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #070b14;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    touch-action: none;
+  }
+  #hud {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    right: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    pointer-events: none;
+    z-index: 5;
+    gap: 10px;
+  }
+  .status-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .card {
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    padding: 6px 10px;
+    font-size: 13px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .round-badge {
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    padding: 6px 14px;
+    border-radius: 10px;
+    font-weight: 800;
+    font-size: 14px;
+    color: #38bdf8;
+    white-space: nowrap;
+  }
+  #dashBtn {
+    position: absolute;
+    right: 24px;
+    bottom: 24px;
+    width: 86px;
+    height: 86px;
+    border-radius: 50%;
+    border: 3px solid rgba(255, 255, 255, 0.4);
+    background: radial-gradient(circle at 30% 30%, #fbbf24, #d97706);
+    color: #ffffff;
+    font-weight: 900;
+    font-size: 15px;
+    letter-spacing: 0.5px;
+    box-shadow: 0 6px 18px rgba(217, 119, 6, 0.5);
+    z-index: 6;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  #dashBtn:active {
+    transform: scale(0.92);
+  }
+  #dashBtn.cooldown {
+    background: #334155;
+    box-shadow: none;
+    opacity: 0.65;
+  }
+  #menuOverlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(7, 11, 20, 0.88);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px;
+    z-index: 20;
+  }
+  #menuOverlay.hidden {
+    display: none;
+  }
+  h1 {
+    font-size: clamp(26px, 4.5vw, 44px);
+    font-weight: 900;
+    margin-bottom: 12px;
+    letter-spacing: 1px;
+    color: #f8fafc;
+  }
+  p {
+    max-width: 540px;
+    font-size: clamp(14px, 2vw, 17px);
+    color: #cbd5e1;
+    margin-bottom: 26px;
+    line-height: 1.5;
+  }
+  #startBtn {
+    background: linear-gradient(135deg, #06b6d4, #2563eb);
+    color: #ffffff;
+    border: none;
+    border-radius: 14px;
+    padding: 16px 44px;
+    font-size: 20px;
+    font-weight: 900;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(37, 99, 235, 0.55);
+    touch-action: manipulation;
+  }
+  #startBtn:active {
+    transform: scale(0.96);
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud">
+    <div class="status-list" id="hudStatus"></div>
+    <div class="round-badge" id="roundBadge">TUR 1</div>
+  </div>
+
+  <button id="dashBtn" type="button">ATIL</button>
+
+  <div id="menuOverlay">
+    <h1 id="menuTitle">BALONLU ÇARPIŞAN ARENA</h1>
+    <p id="menuDesc">Rakipleri sırayla açılan dikenlere it! 4 yönlü balonların çarpışmada yüksek geri tepme sağlar ve dikenlerden korur. Balonu patlamış tarafın dikene değerse canın gider.</p>
+    <button id="startBtn" type="button">TUR 1 BAŞLAT</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const menuOverlay = document.getElementById('menuOverlay');
+  const menuTitle = document.getElementById('menuTitle');
+  const menuDesc = document.getElementById('menuDesc');
+  const startBtn = document.getElementById('startBtn');
+  const dashBtn = document.getElementById('dashBtn');
+  const hudStatus = document.getElementById('hudStatus');
+  const roundBadge = document.getElementById('roundBadge');
+
+  // Sabit mantıksal sahne boyutu (60 FPS yüksek uyumluluk)
+  const W = 1200;
+  const H = 680;
+  canvas.width = W;
+  canvas.height = H;
+
+  const CX = W * 0.5;
+  const CY = H * 0.52;
+  const RX = 525;
+  const RY = 285;
+
+  // Ovalimsi Sekizgen Köşeleri (0. kenar sağ dikeyden başlar, saat yönünde döner)
+  // Kenarlar:
+  // 0: Sağ kısa dikey
+  // 1: Sağ-Alt çapraz
+  // 2: Alt uzun yatay
+  // 3: Sol-Alt çapraz
+  // 4: Sol kısa dikey
+  // 5: Sol-Üst çapraz
+  // 6: Üst uzun yatay
+  // 7: Sağ-Üst çapraz
+  const vertices = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 - Math.PI / 8;
+    vertices.push({
+      x: CX + Math.cos(a) * RX,
+      y: CY + Math.sin(a) * RY
+    });
+  }
+
+  // İstenen tam diken açılma sırası:
+  // 1) Karşılıklı kısa sol ve sağ kenarlar -> [0, 4]
+  // 2) İlk çaprazlar (Sol-Üst ve Sağ-Alt) -> [1, 5]
+  // 3) İkinci çaprazlar (Sol-Alt ve Sağ-Üst) -> [3, 7]
+  // 4) En üst ve en alt uzun kenarlar -> [2, 6]
+  const spikeGroups = [
+    [0, 4],
+    [1, 5],
+    [3, 7],
+    [2, 6]
+  ];
+
+  let state = 'MENU'; // MENU | PLAYING | ROUND_OVER
+  let roundNum = 1;
+  let shakeTime = 0;
+  let shakeMag = 0;
+
+  // Diken fazları: 0 = Kapalı, 1 = Turuncu Uyarı, 2 = Kırmızı Açık
+  let spikePhase = 0;
+  let spikeTimer = 0;
+  let activeGroupIdx = 0;
+  const phaseLengths = [145, 65, 95];
+
+  // --- ÖN-RENDER (SPRITE CACHE) ---
+  const bgCache = document.createElement('canvas');
+  bgCache.width = W;
+  bgCache.height = H;
+  const bgCtx = bgCache.getContext('2d', { alpha: false });
+
+  function buildArenaCache() {
+    bgCtx.fillStyle = '#070b14';
+    bgCtx.fillRect(0, 0, W, H);
+
+    bgCtx.strokeStyle = 'rgba(30, 41, 59, 0.45)';
+    bgCtx.lineWidth = 1;
+    for (let x = 0; x < W; x += 60) {
+      bgCtx.beginPath();
+      bgCtx.moveTo(x, 0);
+      bgCtx.lineTo(x, H);
+      bgCtx.stroke();
+    }
+    for (let y = 0; y < H; y += 60) {
+      bgCtx.beginPath();
+      bgCtx.moveTo(0, y);
+      bgCtx.lineTo(W, y);
+      bgCtx.stroke();
+    }
+
+    bgCtx.save();
+    bgCtx.beginPath();
+    bgCtx.moveTo(vertices[0].x, vertices[0].y);
+    for (let i = 1; i < 8; i++) bgCtx.lineTo(vertices[i].x, vertices[i].y);
+    bgCtx.closePath();
+    bgCtx.fillStyle = '#111827';
+    bgCtx.fill();
+    bgCtx.lineWidth = 14;
+    bgCtx.strokeStyle = '#1e293b';
+    bgCtx.stroke();
+
+    bgCtx.clip();
+    bgCtx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+    bgCtx.lineWidth = 3;
+    bgCtx.beginPath();
+    bgCtx.ellipse(CX, CY, RX * 0.65, RY * 0.65, 0, 0, Math.PI * 2);
+    bgCtx.stroke();
+    bgCtx.beginPath();
+    bgCtx.ellipse(CX, CY, RX * 0.3, RY * 0.3, 0, 0, Math.PI * 2);
+    bgCtx.stroke();
+    bgCtx.restore();
+  }
+  buildArenaCache();
+
+  const carSprites = {};
+  const balloonSprites = {};
+  const CAR_R = 25;
+  const BALLOON_R = 11;
+  const BALLOON_OFFSET = CAR_R + 7;
+
+  function buildEntitySprites(color) {
+    const size = 72;
+    const sc = document.createElement('canvas');
+    sc.width = size;
+    sc.height = size;
+    const g = sc.getContext('2d');
+    const mid = size / 2;
+
+    const grad = g.createRadialGradient(mid - 6, mid - 6, 4, mid, mid, CAR_R);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.28, color);
+    grad.addColorStop(1, '#0f172a');
+
+    g.beginPath();
+    g.arc(mid, mid, CAR_R, 0, Math.PI * 2);
+    g.fillStyle = grad;
+    g.fill();
+    g.lineWidth = 3;
+    g.strokeStyle = '#090d16';
+    g.stroke();
+
+    // Ön yön farları
+    g.fillStyle = '#f8fafc';
+    g.beginPath();
+    g.arc(mid + 12, mid - 7, 3.5, 0, Math.PI * 2);
+    g.arc(mid + 12, mid + 7, 3.5, 0, Math.PI * 2);
+    g.fill();
+
+    carSprites[color] = sc;
+
+    const bSize = 32;
+    const bc = document.createElement('canvas');
+    bc.width = bSize;
+    bc.height = bSize;
+    const bg = bc.getContext('2d');
+    const bMid = bSize / 2;
+
+    const bGrad = bg.createRadialGradient(bMid - 3, bMid - 3, 2, bMid, bMid, BALLOON_R);
+    bGrad.addColorStop(0, '#ffffff');
+    bGrad.addColorStop(0.42, color);
+    bGrad.addColorStop(1, '#020617');
+
+    bg.beginPath();
+    bg.arc(bMid, bMid, BALLOON_R, 0, Math.PI * 2);
+    bg.fillStyle = bGrad;
+    bg.fill();
+    bg.lineWidth = 1.8;
+    bg.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    bg.stroke();
+
+    balloonSprites[color] = bc;
+  }
+
+  const COLORS = ['#06b6d4', '#ef4444', '#10b981', '#f59e0b'];
+  COLORS.forEach(buildEntitySprites);
+
+  // --- OBJECT POOL PARÇACIK SİSTEMİ ---
+  const MAX_PARTICLES = 150;
+  const pPool = Array.from({ length: MAX_PARTICLES }, () => ({
+    active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, color: '#fff', size: 4
+  }));
+
+  function spawnParticles(x, y, color, count, speed = 6) {
+    let spawned = 0;
+    for (let i = 0; i < MAX_PARTICLES && spawned < count; i++) {
+      const p = pPool[i];
+      if (!p.active) {
+        const a = Math.random() * Math.PI * 2;
+        const s = (0.35 + Math.random() * 0.65) * speed;
+        p.active = true;
+        p.x = x;
+        p.y = y;
+        p.vx = Math.cos(a) * s;
+        p.vy = Math.sin(a) * s;
+        p.life = 14 + ((Math.random() * 12) | 0);
+        p.maxLife = p.life;
+        p.color = color;
+        p.size = 3 + ((Math.random() * 4) | 0);
+        spawned++;
+      }
+    }
+  }
+
+  // --- KONTROLLER ---
+  const keys = {};
+  const joy = { active: false, id: null, ox: 0, oy: 0, cx: 0, cy: 0, dx: 0, dy: 0 };
+  let dashQueued = false;
+
+  window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Space') dashQueued = true;
+  });
+  window.addEventListener('keyup', e => {
+    keys[e.code] = false;
+  });
+
+  function screenToCanvas(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const scale = Math.min(rect.width / W, rect.height / H);
+    const offsetX = (rect.width - W * scale) * 0.5;
+    const offsetY = (rect.height - H * scale) * 0.5;
+    return {
+      x: (clientX - rect.left - offsetX) / scale,
+      y: (clientY - rect.top - offsetY) / scale
+    };
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    if (state !== 'PLAYING') return;
+    const pt = screenToCanvas(e.clientX, e.clientY);
+    if (!joy.active && pt.x < W * 0.65) {
+      joy.active = true;
+      joy.id = e.pointerId;
+      joy.ox = joy.cx = pt.x;
+      joy.oy = joy.cy = pt.y;
+      joy.dx = joy.dy = 0;
+    }
+  });
+
+  canvas.addEventListener('pointermove', e => {
+    if (!joy.active || e.pointerId !== joy.id) return;
+    const pt = screenToCanvas(e.clientX, e.clientY);
+    let dx = pt.x - joy.ox;
+    let dy = pt.y - joy.oy;
+    const dist = Math.hypot(dx, dy);
+    const maxR = 55;
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    joy.cx = joy.ox + dx;
+    joy.cy = joy.oy + dy;
+    joy.dx = dx / maxR;
+    joy.dy = dy / maxR;
+  });
+
+  function stopJoy(e) {
+    if (joy.active && e.pointerId === joy.id) {
+      joy.active = false;
+      joy.dx = joy.dy = 0;
+    }
+  }
+  canvas.addEventListener('pointerup', stopJoy);
+  canvas.addEventListener('pointercancel', stopJoy);
+
+  dashBtn.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    dashQueued = true;
+  });
+
+  function handleStartClick(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    startRound();
+  }
+  startBtn.addEventListener('pointerdown', handleStartClick);
+  startBtn.addEventListener('click', handleStartClick);
+
+  // --- YARIŞMACILAR ---
+  let cars = [];
+
+  function createCars() {
+    cars = [
+      { id: 0, name: 'SEN', color: COLORS[0], isPlayer: true, x: CX - 220, y: CY, vx: 0, vy: 0, angle: 0, lives: 5, dead: false, balloons: [true, true, true, true], dashCd: 0, invuln: 0, aiTimer: 0, aiTarget: 1 },
+      { id: 1, name: 'BOT 1', color: COLORS[1], isPlayer: false, x: CX + 220, y: CY, vx: 0, vy: 0, angle: Math.PI, lives: 5, dead: false, balloons: [true, true, true, true], dashCd: 0, invuln: 0, aiTimer: 15, aiTarget: 0 },
+      { id: 2, name: 'BOT 2', color: COLORS[2], isPlayer: false, x: CX, y: CY - 145, vx: 0, vy: 0, angle: Math.PI / 2, lives: 5, dead: false, balloons: [true, true, true, true], dashCd: 0, invuln: 0, aiTimer: 30, aiTarget: 0 },
+      { id: 3, name: 'BOT 3', color: COLORS[3], isPlayer: false, x: CX, y: CY + 145, vx: 0, vy: 0, angle: -Math.PI / 2, lives: 5, dead: false, balloons: [true, true, true, true], dashCd: 0, invuln: 0, aiTimer: 45, aiTarget: 2 }
+    ];
+  }
+
+  function startRound() {
+    menuOverlay.classList.add('hidden');
+    state = 'PLAYING';
+    spikePhase = 0;
+    spikeTimer = 0;
+    activeGroupIdx = 0;
+    shakeTime = 0;
+    joy.active = false;
+    dashQueued = false;
+    roundBadge.textContent = 'TUR ' + roundNum;
+    createCars();
+    updateHUD();
+  }
+
+  createCars();
+  updateHUD();
+
+  // --- YARDIMCI FİZİK FONKSİYONLARI ---
+  function getSector(relAngle) {
+    let a = relAngle % (Math.PI * 2);
+    if (a < 0) a += Math.PI * 2;
+    return Math.round(a / (Math.PI * 0.5)) & 3;
+  }
+
+  function getEffectiveRadius(car, worldAngle) {
+    const sector = getSector(worldAngle - car.angle);
+    return car.balloons[sector] ? CAR_R + BALLOON_R : CAR_R;
+  }
+
+  function popBalloon(car, idx) {
+    if (!car.balloons[idx]) return;
+    car.balloons[idx] = false;
+    const worldA = car.angle + idx * (Math.PI * 0.5);
+    const bx = car.x + Math.cos(worldA) * BALLOON_OFFSET;
+    const by = car.y + Math.sin(worldA) * BALLOON_OFFSET;
+    spawnParticles(bx, by, car.color, 15, 8);
+    spawnParticles(bx, by, '#ffffff', 6, 5);
+    shakeTime = 8;
+    shakeMag = 6;
+  }
+
+  function updateHUD() {
+    let html = '';
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      const hearts = c.dead ? 'ELENDİ' : '❤️'.repeat(c.lives);
+      html += `<div class="card" style="border-left:4px solid ${c.color};opacity:${c.dead ? 0.45 : 1}">
+        <span>${c.name}</span>
+        <span>${hearts}</span>
+      </div>`;
+    }
+    hudStatus.innerHTML = html;
+  }
+
+  function finishRound(playerWon) {
+    state = 'ROUND_OVER';
+    menuOverlay.classList.remove('hidden');
+    if (playerWon) {
+      menuTitle.textContent = 'TURU KAZANDIN!';
+      menuTitle.style.color = '#38bdf8';
+      menuDesc.textContent = `Tur ${roundNum} tamamlandı! Tüm rakipleri arenadan eledin.`;
+      roundNum++;
+      startBtn.textContent = `TUR ${roundNum} BAŞLAT`;
+    } else {
+      menuTitle.textContent = 'TURU KAYBETTİN!';
+      menuTitle.style.color = '#ef4444';
+      menuDesc.textContent = '5 canını da kaybettin ve elendin. Tekrar dene!';
+      startBtn.textContent = `TUR ${roundNum} TEKRAR OYNA`;
+    }
+  }
+
+  // --- ANA GÜNCELLEME DÖNGÜSÜ ---
+  function update() {
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const p = pPool[i];
+      if (p.active) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vx *= 0.91;
+        p.vy *= 0.91;
+        p.life--;
+        if (p.life <= 0) p.active = false;
+      }
+    }
+
+    if (shakeTime > 0) shakeTime--;
+    if (state !== 'PLAYING') return;
+
+    // Diken Zamanlayıcısı
+    spikeTimer++;
+    if (spikeTimer >= phaseLengths[spikePhase]) {
+      spikeTimer = 0;
+      spikePhase = (spikePhase + 1) % 3;
+      if (spikePhase === 0) {
+        activeGroupIdx = (activeGroupIdx + 1) % spikeGroups.length;
+      }
+    }
+
+    // Oyuncu Hareketi
+    const player = cars[0];
+    if (player && !player.dead) {
+      let ix = 0, iy = 0;
+      if (joy.active) {
+        ix = joy.dx;
+        iy = joy.dy;
+      } else {
+        if (keys['KeyW'] || keys['ArrowUp']) iy -= 1;
+        if (keys['KeyS'] || keys['ArrowDown']) iy += 1;
+        if (keys['KeyA'] || keys['ArrowLeft']) ix -= 1;
+        if (keys['KeyD'] || keys['ArrowRight']) ix += 1;
+        const mag = Math.hypot(ix, iy);
+        if (mag > 1) {
+          ix /= mag;
+          iy /= mag;
+        }
+      }
+
+      if (ix !== 0 || iy !== 0) {
+        player.vx += ix * 0.46;
+        player.vy += iy * 0.46;
+        const targetA = Math.atan2(iy, ix);
+        let diff = targetA - player.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        player.angle += diff * 0.22;
+      }
+
+      if (dashQueued && player.dashCd <= 0) {
+        player.vx += Math.cos(player.angle) * 15;
+        player.vy += Math.sin(player.angle) * 15;
+        player.dashCd = 65;
+        spawnParticles(player.x, player.y, player.color, 10, 5);
+      }
+      dashQueued = false;
+
+      if (player.dashCd > 0) {
+        player.dashCd--;
+        dashBtn.classList.add('cooldown');
+      } else {
+        dashBtn.classList.remove('cooldown');
+      }
+    }
+
+    // Bot Yapay Zekası
+    for (let i = 1; i < cars.length; i++) {
+      const bot = cars[i];
+      if (bot.dead) continue;
+      if (bot.dashCd > 0) bot.dashCd--;
+
+      bot.aiTimer--;
+      let target = cars[bot.aiTarget];
+      if (bot.aiTimer <= 0 || !target || target.dead) {
+        bot.aiTimer = 40 + ((Math.random() * 40) | 0);
+        const candidates = cars.filter(c => c.id !== bot.id && !c.dead);
+        if (candidates.length > 0) {
+          bot.aiTarget = candidates[(Math.random() * candidates.length) | 0].id;
+          target = cars[bot.aiTarget];
+        }
+      }
+
+      if (target && !target.dead) {
+        const toCenterX = (CX - bot.x) * 0.0014;
+        const toCenterY = (CY - bot.y) * 0.0014;
+        const dx = target.x - bot.x;
+        const dy = target.y - bot.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const desiredA = Math.atan2(dy, dx);
+
+        let diff = desiredA - bot.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        bot.angle += diff * 0.16;
+
+        bot.vx += (dx / dist) * 0.38 + toCenterX;
+        bot.vy += (dy / dist) * 0.38 + toCenterY;
+
+        if (dist < 180 && bot.dashCd <= 0 && Math.abs(diff) < 0.45) {
+          bot.vx += Math.cos(bot.angle) * 13;
+          bot.vy += Math.sin(bot.angle) * 13;
+          bot.dashCd = 105;
+          spawnParticles(bot.x, bot.y, bot.color, 7, 4);
+        }
+      }
+    }
+
+    // Hareket ve Sekizgen Duvar / Diken Çarpışması
+    let hudDirty = false;
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      if (c.dead) continue;
+
+      c.vx *= 0.945;
+      c.vy *= 0.945;
+      c.x += c.vx;
+      c.y += c.vy;
+      if (c.invuln > 0) c.invuln--;
+
+      for (let e = 0; e < 8; e++) {
+        const p1 = vertices[e];
+        const p2 = vertices[(e + 1) & 7];
+        const ex = p2.x - p1.x;
+        const ey = p2.y - p1.y;
+        const lenSq = ex * ex + ey * ey;
+        let t = ((c.x - p1.x) * ex + (c.y - p1.y) * ey) / lenSq;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+
+        const closestX = p1.x + t * ex;
+        const closestY = p1.y + t * ey;
+        const dx = c.x - closestX;
+        const dy = c.y - closestY;
+        const dist = Math.hypot(dx, dy);
+
+        const isSpiked = spikePhase === 2 && spikeGroups[activeGroupIdx].includes(e);
+        const wallHitAngle = Math.atan2(-dy, -dx);
+        const sector = getSector(wallHitAngle - c.angle);
+        const hasBalloon = c.balloons[sector];
+        const hitRadius = (hasBalloon ? CAR_R + BALLOON_R : CAR_R) + (isSpiked ? 8 : 0);
+
+        if (dist < hitRadius) {
+          const nx = dist > 0.001 ? dx / dist : 0;
+          const ny = dist > 0.001 ? dy / dist : 0;
+
+          // Diken üzerinde takılmayı önlemek için güvenli içeri itme
+          c.x = closestX + nx * (hitRadius + 3);
+          c.y = closestY + ny * (hitRadius + 3);
+
+          // Balon varsa yüksek yaylanma (12.0), balonsuzsa düşük sekme (4.5)
+          const currentSpeed = Math.hypot(c.vx, c.vy);
+          const bounceSpeed = hasBalloon
+            ? Math.max(currentSpeed * 1.4, 12.0)
+            : Math.max(currentSpeed * 0.65, 4.5);
+
+          c.vx = nx * bounceSpeed;
+          c.vy = ny * bounceSpeed;
+
+          if (isSpiked) {
+            if (hasBalloon) {
+              popBalloon(c, sector);
+              c.invuln = Math.max(c.invuln, 16); // Aynı karede can gitmesini önler
+            } else if (c.invuln <= 0) {
+              c.lives--;
+              c.invuln = 55;
+              hudDirty = true;
+              shakeTime = 12;
+              shakeMag = 9;
+              spawnParticles(c.x, c.y, '#ef4444', 18, 8);
+              if (c.lives <= 0) {
+                c.dead = true;
+                spawnParticles(c.x, c.y, c.color, 30, 10);
+              }
+            }
+          } else if (hasBalloon) {
+            spawnParticles(closestX, closestY, c.color, 6, 4);
+          }
+        }
+      }
+    }
+
+    // Arabalar Arası Çarpışma (Balon yarıçapı + Momentum Transferi)
+    for (let i = 0; i < cars.length; i++) {
+      const a = cars[i];
+      if (a.dead) continue;
+      for (let j = i + 1; j < cars.length; j++) {
+        const b = cars[j];
+        if (b.dead) continue;
+
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= 0.001) continue;
+
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const angleAtoB = Math.atan2(ny, nx);
+
+        const secA = getSector(angleAtoB - a.angle);
+        const secB = getSector(angleAtoB + Math.PI - b.angle);
+        const balA = a.balloons[secA];
+        const balB = b.balloons[secB];
+
+        const minD = (balA ? CAR_R + BALLOON_R : CAR_R) + (balB ? CAR_R + BALLOON_R : CAR_R);
+
+        if (dist < minD) {
+          const overlap = (minD - dist) * 0.52;
+          a.x -= nx * overlap;
+          a.y -= ny * overlap;
+          b.x += nx * overlap;
+          b.y += ny * overlap;
+
+          // Göreli hız ve elastik momentum transferi
+          const rvx = b.vx - a.vx;
+          const rvy = b.vy - a.vy;
+          const velAlongNormal = rvx * nx + rvy * ny;
+          const impactSpeed = Math.abs(velAlongNormal);
+
+          // Balonlu yüzeylerde çok daha yüksek geri tepme çarpanı
+          let restitution = 1.25;
+          let bonusImpulse = 5.5;
+          if (balA && balB) {
+            restitution = 1.85;
+            bonusImpulse = 10.5;
+          } else if (balA || balB) {
+            restitution = 1.55;
+            bonusImpulse = 8.2;
+          }
+
+          const impulse = (velAlongNormal < 0 ? -(1 + restitution) * velAlongNormal * 0.5 : 0) + bonusImpulse;
+
+          a.vx -= nx * impulse;
+          a.vy -= ny * impulse;
+          b.vx += nx * impulse;
+          b.vy += ny * impulse;
+
+          shakeTime = 7;
+          shakeMag = 5.5;
+
+          // Sert çarpışmada temas eden balon patlar
+          if (impactSpeed > 6.2) {
+            if (balA) popBalloon(a, secA);
+            if (balB) popBalloon(b, secB);
+          } else {
+            spawnParticles((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, '#ffffff', 7, 4.5);
+          }
+        }
+      }
+    }
+
+    if (hudDirty) updateHUD();
+
+    // Tur Sonucu Kontrolü
+    if (player.dead) {
+      finishRound(false);
+      return;
+    }
+    let aliveCount = 0;
+    for (let i = 0; i < cars.length; i++) {
+      if (!cars[i].dead) aliveCount++;
+    }
+    if (aliveCount <= 1) {
+      finishRound(true);
+    }
+  }
+
+  // --- ÇİZİM MOTORU ---
+  function draw() {
+    ctx.save();
+    if (shakeTime > 0) {
+      const sx = (Math.random() - 0.5) * shakeMag;
+      const sy = (Math.random() - 0.5) * shakeMag;
+      ctx.translate(sx, sy);
+    }
+
+    ctx.drawImage(bgCache, 0, 0);
+
+    // Sekizgen Kenarlar ve Dikenler
+    const activeEdges = spikeGroups[activeGroupIdx];
+    for (let e = 0; e < 8; e++) {
+      const p1 = vertices[e];
+      const p2 = vertices[(e + 1) & 7];
+      const isTarget = activeEdges.includes(e);
+
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineCap = 'round';
+
+      if (isTarget && spikePhase === 1) {
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = '#f59e0b';
+        ctx.stroke();
+      } else if (isTarget && spikePhase === 2) {
+        ctx.lineWidth = 11;
+        ctx.strokeStyle = '#ef4444';
+        ctx.stroke();
+
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const len = Math.hypot(dx, dy);
+        const nx = -dy / len;
+        const ny = dx / len;
+        const count = Math.floor(len / 26);
+
+        ctx.fillStyle = '#fca5a5';
+        for (let k = 1; k < count; k++) {
+          const t = k / count;
+          const bx = p1.x + dx * t;
+          const by = p1.y + dy * t;
+          ctx.beginPath();
+          ctx.moveTo(bx - (dx / len) * 7, by - (dy / len) * 7);
+          ctx.lineTo(bx + (dx / len) * 7, by + (dy / len) * 7);
+          ctx.lineTo(bx + nx * 16, by + ny * 16);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else {
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = '#334155';
+        ctx.stroke();
+      }
+    }
+
+    // Parçacıklar
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const p = pPool[i];
+      if (p.active) {
+        ctx.globalAlpha = p.life / p.maxLife;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Arabalar ve 4 Yönlü Balonlar
+    const bAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+
+    for (let i = 0; i < cars.length; i++) {
+      const c = cars[i];
+      if (c.dead) continue;
+      if (c.invuln > 0 && ((c.invuln >> 2) & 1)) continue;
+
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.angle);
+
+      const cSpr = carSprites[c.color];
+      ctx.drawImage(cSpr, -cSpr.width * 0.5, -cSpr.height * 0.5);
+
+      const bSpr = balloonSprites[c.color];
+      for (let b = 0; b < 4; b++) {
+        if (c.balloons[b]) {
+          const bx = Math.cos(bAngles[b]) * BALLOON_OFFSET;
+          const by = Math.sin(bAngles[b]) * BALLOON_OFFSET;
+          ctx.drawImage(bSpr, bx - bSpr.width * 0.5, by - bSpr.height * 0.5);
+        }
+      }
+      ctx.restore();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(c.name, c.x, c.y - CAR_R - 20);
+    }
+
+    // Mobil Sanal Joystick
+    if (joy.active) {
+      ctx.beginPath();
+      ctx.arc(joy.ox, joy.oy, 50, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(joy.cx, joy.cy, 22, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.65)';
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
